@@ -9,6 +9,15 @@ from PIL import ImageGrab
 import torch
 from ultralytics import YOLO
 
+from window_capture import (
+    capture_window_bgr,
+    enable_dpi_awareness,
+    find_window_by_keyword,
+    pick_file_gui,
+    pick_mode_launcher_gui,
+    pick_window_gui,
+)
+
 DEFENSE_CLASSES = {
     "air_defense",
     "air_sweeper",
@@ -299,8 +308,8 @@ def handle_mode_hotkey(key: int) -> str | None:
     return mapping.get(key)
 
 
-def run_live_loop(model, source: str, conf: float, imgsz: int, device, initial_mode: str):
-    """Run real-time inference loop on webcam, screen capture, or video."""
+def run_live_loop(model, mode_type: str, source_val, conf: float, imgsz: int, device, initial_mode: str):
+    """Run real-time inference loop on webcam, full screen, specific window, or video."""
     win_name = "Clash-Tactics"
     cv2.namedWindow(win_name, cv2.WINDOW_NORMAL)
 
@@ -317,26 +326,36 @@ def run_live_loop(model, source: str, conf: float, imgsz: int, device, initial_m
     cv2.setMouseCallback(win_name, on_mouse)
 
     cap = None
-    is_screen = source.lower() == "screen"
-    if not is_screen:
-        cam_idx = int(source) if source.isdigit() else source
-        if isinstance(cam_idx, int):
-            cap = cv2.VideoCapture(cam_idx, cv2.CAP_DSHOW)
-            if not cap.isOpened():
-                cap = cv2.VideoCapture(cam_idx)
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-        else:
-            cap = cv2.VideoCapture(cam_idx)
+    target_hwnd = int(source_val) if mode_type == "window" else 0
+    if mode_type == "webcam":
+        cam_idx = int(source_val)
+        cap = cv2.VideoCapture(cam_idx, cv2.CAP_DSHOW)
         if not cap.isOpened():
-            raise RuntimeError(f"Gagal membuka sumber video/webcam: {source}")
+            cap = cv2.VideoCapture(cam_idx)
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        if not cap.isOpened():
+            raise RuntimeError(f"Gagal membuka webcam indeks: {cam_idx}")
+    elif mode_type == "video":
+        cap = cv2.VideoCapture(str(source_val))
+        if not cap.isOpened():
+            raise RuntimeError(f"Gagal membuka file video: {source_val}")
 
     try:
         while True:
-            if is_screen:
+            if mode_type == "screen":
                 shot = ImageGrab.grab()
                 frame = cv2.cvtColor(np.array(shot), cv2.COLOR_RGB2BGR)
+            elif mode_type == "window":
+                frame = capture_window_bgr(target_hwnd)
+                if frame is None:
+                    print("Jendela target sudah ditutup. Silakan pilih jendela lain...")
+                    new_win = pick_window_gui()
+                    if new_win is None:
+                        break
+                    target_hwnd = new_win.hwnd
+                    continue
             else:
                 ok, frame = cap.read()
                 if not ok:
@@ -362,6 +381,11 @@ def run_live_loop(model, source: str, conf: float, imgsz: int, device, initial_m
                 break
             elif (new_mode := handle_mode_hotkey(key)) is not None:
                 state["mode"] = new_mode
+            elif key in (ord("w"), ord("W")) and mode_type in ("window", "screen"):
+                new_win = pick_window_gui()
+                if new_win is not None:
+                    mode_type = "window"
+                    target_hwnd = new_win.hwnd
             elif key in (ord("h"), ord("H")):
                 state["show_list"] = not state["show_list"]
             elif key in (ord("+"), ord("=")):
@@ -430,17 +454,68 @@ def show_interactive_image(model, img_path: Path, conf: float, imgsz: int, devic
         cv2.destroyAllWindows()
 
 
+def resolve_source(raw_source: str | None) -> tuple[str, object, bool] | None:
+    """Resolve CLI/menu source into (mode_type, value, auto_show) or None if cancelled."""
+    if raw_source is None or raw_source.strip().lower() in ("", "menu"):
+        picked = pick_mode_launcher_gui()
+        if picked is None:
+            return None
+        raw_source = picked
+
+    s = raw_source.strip()
+    sl = s.lower()
+    auto_show = False
+
+    if sl == "webcam" or s.isdigit():
+        return "webcam", (0 if sl == "webcam" else int(s)), False
+
+    if sl in ("screen", "fullscreen"):
+        return "screen", None, False
+
+    if sl == "window":
+        win = pick_window_gui()
+        return ("window", win.hwnd, False) if win is not None else None
+
+    if sl.startswith("window:"):
+        kw = s.split(":", 1)[1].strip()
+        win = find_window_by_keyword(kw) if kw else None
+        if win is None:
+            print(f"Jendela '{kw}' tidak ditemukan, membuka pemilih jendela...")
+            win = pick_window_gui()
+        return ("window", win.hwnd, False) if win is not None else None
+
+    if sl == "file":
+        fp = pick_file_gui()
+        if fp is None:
+            return None
+        s = fp
+        sl = s.lower()
+        auto_show = True
+
+    if sl.endswith((".mp4", ".avi", ".mkv", ".mov")):
+        return "video", s, False
+
+    return "image_or_dir", s, auto_show
+
+
 def main():
-    """Run Clash of Clans building detector on webcam, screen, video, or image/folder."""
+    """Run Clash-Tactics detector on webcam, full screen, specific window, video, or image."""
+    enable_dpi_awareness()
     root = Path(__file__).resolve().parent
     default_model = root / "Model" / "clash_tactics.pt"
 
-    parser = argparse.ArgumentParser(description="Clash-Tactics: Detector bangunan (Defense / Mining / Non-Defense)")
+    parser = argparse.ArgumentParser(
+        description="Clash-Tactics: Detector bangunan (A: Webcam, B: Full Screen, C: Pilih Jendela, D: File)"
+    )
     parser.add_argument(
         "--source",
         type=str,
-        default="0",
-        help="'0' untuk webcam, 'screen' untuk tangkap layar laptop, atau path gambar/folder/video",
+        default=None,
+        help=(
+            "Sumber deteksi: kosong/'menu' (buka menu A/B/C/D), '0'/'webcam' (A: kamera ke HP), "
+            "'screen' (B: layar penuh), 'window' atau 'window:<nama>' (C: jendela tertentu ala Zoom), "
+            "'file' atau path gambar/folder/video (D)"
+        ),
     )
     parser.add_argument("--model", type=Path, default=default_model, help="Path model .pt")
     parser.add_argument(
@@ -458,17 +533,21 @@ def main():
     if not args.model.exists():
         raise FileNotFoundError(f"Model belum ada: {args.model}. Jalankan train.py terlebih dahulu.")
 
+    resolved = resolve_source(args.source)
+    if resolved is None:
+        print("Dibatalkan oleh pengguna.")
+        return
+
+    mode_type, source_val, auto_show = resolved
     device = 0 if torch.cuda.is_available() else "cpu"
     model = YOLO(str(args.model))
 
-    src = args.source
-    is_live = src.lower() == "screen" or src.isdigit() or src.lower().endswith((".mp4", ".avi", ".mkv", ".mov"))
-    if is_live:
-        run_live_loop(model, src, args.conf, args.imgsz, device, args.mode)
+    if mode_type in ("webcam", "screen", "window", "video"):
+        run_live_loop(model, mode_type, source_val, args.conf, args.imgsz, device, args.mode)
         return
 
-    src_path = Path(src)
-    if args.show and src_path.is_file():
+    src_path = Path(str(source_val))
+    if (args.show or auto_show) and src_path.is_file():
         show_interactive_image(model, src_path, args.conf, args.imgsz, device, args.mode)
         return
 
@@ -478,7 +557,7 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
 
     results = model.predict(
-        source=src,
+        source=str(source_val),
         conf=args.conf,
         imgsz=args.imgsz,
         device=device,

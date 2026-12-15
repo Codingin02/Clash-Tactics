@@ -3,7 +3,8 @@
 Sistem visi komputer berbasis YOLO11n untuk mendeteksi dan mengklasifikasikan struktur base Clash of Clans secara real-time, dirancang skalabel menuju modul analisis taktik dan pengambilan keputusan serangan.
 
 ## Struktur Proyek
-- `detect.py` — Viewer real-time (webcam, screen capture, gambar/video) dengan filter klik di pojok kiri atas (`Defense`, `Mining`, `Non-Defense`, `Semua`).
+- `detect.py` — Viewer real-time dengan menu launcher **A / B / C / D** dan filter klik di pojok kiri atas (`Defense`, `Mining`, `Non-Defense`, `Semua`).
+- `window_capture.py` — Modul native Win32 API untuk memilih & menangkap jendela aplikasi tertentu ala Zoom (tanpa menangkap seluruh layar).
 - `train.py` — Script training dan evaluasi offline menggunakan GPU CUDA lokal.
 - `build_dataset.py` — Pipeline penggabungan, deduplikasi, dan pembersihan dataset ke 33 kelas standar.
 - `Dataset/data.yaml` — Konfigurasi 33 kelas bangunan, pertahanan, dan hero *(gambar dataset lokal tidak di-commit ke Git)*.
@@ -19,15 +20,25 @@ Sistem visi komputer berbasis YOLO11n untuk mendeteksi dan mengklasifikasikan st
 - **Precision**: `96.2%` | **Recall**: `95.2%` | **mAP@50**: `97.2%` | **mAP@50-95**: `77.7%`
 
 ## Cara Menjalankan
+
 ```powershell
-# Webcam ke layar HP (default mode Defense)
+# Menu Launcher Interaktif (pilih langsung A / B / C / D lewat GUI)
+python detect.py
+
+# Versi A — Webcam ke layar HP (HD 1280x720)
 python detect.py --source 0 --conf 0.25
 
-# Tangkap layar laptop (mirroring HP / Google Play Games)
+# Versi B — Tangkap Layar Penuh (Entire / Full Screen)
 python detect.py --source screen --conf 0.25
 
-# Preview interaktif satu gambar
-python detect.py --source "path\ke\gambar.jpg" --show
+# Versi C — Pilih Jendela Aplikasi Tertentu ala Zoom (Chrome / scrcpy / Emulator)
+python detect.py --source window --conf 0.25
+# Atau langsung cocokkan nama jendela:
+python detect.py --source "window:Chrome" --conf 0.25
+
+# Versi D — File Gambar atau Video (buka dialog pilih file, atau langsung beri path)
+python detect.py --source file
+python detect.py --source "path\ke\gambar_atau_video.mp4" --show
 ```
 
-**Kontrol di jendela viewer**: klik tombol kategori di pojok kiri atas atau tekan `1`–`4`, tekan `H` untuk sembunyikan/tampilkan ringkasan, `+`/`-` untuk atur confidence, dan `Q`/`ESC` untuk keluar.
+**Kontrol di jendela viewer**: klik tombol kategori di pojok kiri atas atau tekan `1`–`4`, tekan `W` untuk ganti jendela aplikasi (pada mode C/B), `H` untuk sembunyikan/tampilkan ringkasan, `+`/`-` untuk atur confidence, dan `Q`/`ESC`/`X` untuk keluar.
