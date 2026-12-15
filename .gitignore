@@ -1,0 +1,22 @@
+# Dataset images, labels, and caches (kept locally, excluded from Git)
+Dataset/train/
+Dataset/valid/
+Dataset/test/
+Dataset/raw_zips/
+Dataset/_staging/
+*.cache
+
+# Duplicate checkpoints and heavy batch preview renders
+Result/**/weights/
+Result/predict_output/
+Result/predict_test/
+Result/**/train_batch*.jpg
+Result/**/val_batch*.jpg
+Result/**/args.yaml
+
+# Python & IDE artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.vscode/
